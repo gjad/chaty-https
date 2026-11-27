@@ -17,7 +17,9 @@ if [ ! -d node_modules ]; then
 fi
 
 npm run typecheck
-npx wrangler deploy
+# --keep-vars: keep variables added by hand in the dashboard (e.g. LEAVE_MESSAGE_TOKEN) instead of wiping them.
+# echo y |: auto-answers wrangler's "override the remote configuration?" prompt.
+echo y | npx wrangler deploy --keep-vars
 
 echo "Worker deployed."
 

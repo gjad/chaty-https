@@ -50,6 +50,16 @@ export function isOriginAllowed(origin: string | null | undefined, env: Env, sel
 
 export const selfOriginOf = (req: Request): string => new URL(req.url).origin;
 
+// Agent credentials travelling in *cookies* are only honoured for requests without an Origin header (non-browser
+// clients, same-origin GET/navigation) or from our own origin. Sibling sites in the same registrable domain
+// (e.g. x.example.com -> csa.example.com) are same-site, so SameSite=Lax cookies are still attached to their
+// requests; accepting them would let a compromised / taken-over sibling act as the agent. Explicit credentials
+// (Authorization header, x-session-id, tokens in a WebSocket frame) are not ambient and keep working.
+export function agentCookiesAllowed(origin: string | null | undefined, env: Env, selfOrigin: string): boolean {
+  if (env.ALLOW_ANY_ORIGIN === 'true') return true;
+  return !origin || origin === selfOrigin;
+}
+
 export const originGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!isOriginAllowed(c.req.header('origin'), c.env, selfOriginOf(c.req.raw))) {
     securityLog('origin_rejected', c.req.raw, { origin: (c.req.header('origin') || '').slice(0, 200) });

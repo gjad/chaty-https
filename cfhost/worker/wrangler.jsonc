@@ -33,7 +33,7 @@
 
   "vars": {
     // Bumping this makes connected clients reload (version-check event).
-    "APP_VERSION": "91",
+    "APP_VERSION": "101",
     // URL opened when a Bark notification is tapped.
     "APP_URL": "https://csa.efxopen.com/",
     "BARK_ENABLED": "true",

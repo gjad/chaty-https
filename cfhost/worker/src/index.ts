@@ -11,6 +11,7 @@ import translate from './routes/translate';
 import upload from './routes/upload';
 import files from './routes/files';
 import admin from './routes/admin';
+import leaveMessage from './routes/leave-message';
 
 export { ChatHub } from './hub';
 export { RateLimiter } from './rate-limiter';
@@ -54,6 +55,7 @@ app.route('/api', content);
 app.route('/api/translate', translate);
 app.route('/api/upload', upload);
 app.route('/api/admin', admin);
+app.route('/api/leave-message', leaveMessage);
 app.route('/chatuploads', files);
 
 app.get('/ws', async (c) => {

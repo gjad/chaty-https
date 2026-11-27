@@ -5,6 +5,7 @@ import { parseCookieHeader, verifySignedCookieValue } from './cookies';
 import { verifyAgentToken, verifyVisitorToken } from './jwt';
 import { getHub } from './access';
 import { securityLog } from './log';
+import { agentCookiesAllowed, selfOriginOf } from './origin';
 
 export type AppEnv = {
   Bindings: Env;
@@ -15,21 +16,24 @@ export type AppContext = Context<AppEnv>;
 
 export const cookiesOf = (c: AppContext) => parseCookieHeader(c.req.header('cookie'));
 
+// Agent cookies are ignored for requests coming from another origin (see agentCookiesAllowed).
+const agentCookiesOf = (c: AppContext): Record<string, string> =>
+  agentCookiesAllowed(c.req.header('origin'), c.env, selfOriginOf(c.req.raw)) ? cookiesOf(c) : {};
+
 export const agentTokenOf = (c: AppContext): string | undefined => {
-  const cookies = cookiesOf(c);
+  const cookies = agentCookiesOf(c);
   const bearer = c.req.header('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
   return bearer || cookies.agent_token || cookies.token || undefined;
 };
 
 export const sessionIdOf = (c: AppContext): string | undefined =>
-  cookiesOf(c).agent_session || c.req.header('x-session-id') || undefined;
+  agentCookiesOf(c).agent_session || c.req.header('x-session-id') || undefined;
 
+// Visitor tokens are only accepted from the x-visitor-token header. URL tokens (?vt=) end up in proxy / platform
+// logs and are never used for authorization.
 export const visitorTokenOf = (c: AppContext): string | null => {
   const header = c.req.header('x-visitor-token');
-  if (header && header.trim()) return header.trim();
-  const query = c.req.query('vt');
-  if (query && query.trim()) return query.trim();
-  return null;
+  return header && header.trim() ? header.trim() : null;
 };
 
 export const signedVisitorCookie = (c: AppContext): Promise<string | null> =>

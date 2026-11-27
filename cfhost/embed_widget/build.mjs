@@ -19,9 +19,17 @@ const result = await minify(source, { compress: true, mangle: true, format: { co
 if (!result.code) throw new Error('terser produced no output');
 writeFileSync(join(dist, 'embed.min.js'), result.code);
 
-for (const file of ['embed.js', 'emloader.js', 'embed-settings.js', 'compressor.min.js', 'rt-client.js']) {
-  copyFileSync(join(here, file), join(dist, file));
+// Published copies carry no comments (formatting is kept, only comments are removed).
+for (const file of ['embed.js', 'emloader.js', 'embed-settings.js', 'rt-client.js']) {
+  const stripped = await minify(readFileSync(join(here, file), 'utf8'), {
+    compress: false,
+    mangle: false,
+    format: { comments: false, beautify: true, indent_level: 2 }
+  });
+  if (!stripped.code) throw new Error(`terser produced no output for ${file}`);
+  writeFileSync(join(dist, file), stripped.code + '\n');
 }
+copyFileSync(join(here, 'compressor.min.js'), join(dist, 'compressor.min.js'));
 
 writeFileSync(
   join(dist, '_headers'),

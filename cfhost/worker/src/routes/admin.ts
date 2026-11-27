@@ -6,6 +6,7 @@ import { UPLOAD_KEY_PATTERN, clientKey, readJsonBody } from '../lib/util';
 import { sniffImage } from './upload';
 import { recordAudit } from '../lib/audit';
 import { securityLog } from '../lib/log';
+import { tokensMatch } from '../lib/token';
 
 // Operational endpoints, disabled unless the ADMIN_TOKEN secret is set.
 //   POST /api/admin/agents        {username, password, name?}        create an agent account
@@ -19,17 +20,6 @@ const MAX_IMPORT_FIELD_CHARS = 1024 * 1024;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_AGENT_USERNAME = 64;
 const FAIL_WINDOW_MS = 15 * 60 * 1000;
-
-const encoder = new TextEncoder();
-
-const digest = async (value: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
-
-async function tokensMatch(provided: string, expected: string): Promise<boolean> {
-  const [a, b] = await Promise.all([digest(provided), digest(expected)]);
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a[i] ^ b[i];
-  return diff === 0;
-}
 
 admin.use('*', async (c, next) => {
   const expected = c.env.ADMIN_TOKEN;

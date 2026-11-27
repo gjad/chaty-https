@@ -44,6 +44,69 @@
     return scriptOrigin + path + (assetVersion ? '?v=' + encodeURIComponent(assetVersion) : '')
   }
   var currentHostname = (window.location.hostname || '').toLowerCase()
+
+  // Trusted Types: emloader.js creates the single `efx-chat` policy and passes it read-only. Without it (no Trusted
+  // Types support, policy creation failed, or embed.js loaded directly) plain strings are used.
+  var ttPolicy = null
+  try {
+    var injectedPolicy = window.__EFX_CHAT_TT_POLICY__
+    if (injectedPolicy && typeof injectedPolicy.createScriptURL === 'function' && typeof injectedPolicy.createHTML === 'function') {
+      ttPolicy = injectedPolicy
+    }
+  } catch (err) {
+    ttPolicy = null
+  }
+
+  function trustedScriptUrl(url) {
+    if (!ttPolicy) return url
+    try {
+      return ttPolicy.createScriptURL(url)
+    } catch (err) {
+      return url
+    }
+  }
+
+  // The only two HTML snippets that are ever assigned as markup. They are fixed (no dynamic text: labels and the
+  // placeholder are applied afterwards with textContent / setAttribute). Keep in sync with emloader.js.
+  var HTML_TEMPLATES = {
+    launcher:
+      '<div class="efx-chat-unread efx-chat-hidden">0</div><svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>',
+    panel:
+      '<div class="efx-chat-header"><div class="efx-chat-header-main"><div class="efx-chat-header-top"><h3></h3><button class="efx-chat-close" type="button">&times;</button></div><label class="efx-chat-persist-row"><input class="efx-chat-persist-checkbox" type="checkbox" /><span class="efx-chat-persist-text"></span></label></div></div>' +
+      '<div class="efx-chat-messages"></div>' +
+      '<div class="efx-chat-conn-tip efx-chat-hidden"></div>' +
+      '<div class="efx-chat-input-wrap">' +
+      '<label class="efx-chat-upload">' +
+      '<input type="file" accept="image/*" style="display:none" />' +
+      '<svg viewBox="0 0 24 24"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>' +
+      '</label>' +
+      '<form class="efx-chat-input-form">' +
+      '<input class="efx-chat-input" type="text" maxlength="4000" />' +
+      '<button class="efx-chat-send" type="submit" aria-label="Send"></button>' +
+      '</form>' +
+      '</div>' +
+      '<div class="efx-chat-upload-progress efx-chat-hidden"><div class="efx-chat-upload-progress-text"></div><div class="efx-chat-upload-progress-bar"><span class="efx-chat-upload-progress-fill"></span></div></div>'
+  }
+
+  function setTemplate(el, name) {
+    var html = HTML_TEMPLATES[name]
+    if (ttPolicy) {
+      try {
+        html = ttPolicy.createHTML(name)
+      } catch (err) {
+        html = HTML_TEMPLATES[name]
+      }
+    }
+    el.innerHTML = html
+  }
+
+  function clearNode(el) {
+    if (typeof el.replaceChildren === 'function') {
+      el.replaceChildren()
+      return
+    }
+    while (el.firstChild) el.removeChild(el.firstChild)
+  }
   var socketScriptPromise = null
   var compressorScriptPromise = null
 
@@ -67,6 +130,7 @@
       reconnectingInputPrefix: '聊天服务中断,尝试重连中',
       loadingMore: '加载中...',
       imageSendFailed: '图片发送失败',
+      imageLoadFailed: '图片加载失败，点击重试',
       compressingImage: '图片压缩中',
       uploadingImage: '图片上传中',
       serviceTemporaryError: '在线聊天连接失败,请尝试刷新网页重新连接',
@@ -82,6 +146,7 @@
       reconnectingInputPrefix: '聊天服務中斷,嘗試重連中',
       loadingMore: '加载中...',
       imageSendFailed: '图片发送失败',
+      imageLoadFailed: '圖片載入失敗，點擊重試',
       compressingImage: '圖片壓縮中',
       uploadingImage: '圖片上傳中',
       serviceTemporaryError: '線上聊天連線失敗,請嘗試重新整理網頁再重新連線',
@@ -97,6 +162,7 @@
       reconnectingInputPrefix: 'Chat service interrupted, attempting reconnection',
       loadingMore: 'Loading...',
       imageSendFailed: 'Failed to send image',
+      imageLoadFailed: 'Image failed to load. Click to retry',
       compressingImage: 'Compressing image',
       uploadingImage: 'Uploading image',
       serviceTemporaryError: 'Chat service is temporarily unavailable. Reconnecting automatically...',
@@ -112,6 +178,7 @@
       reconnectingInputPrefix: 'บริการแชตขัดข้อง กำลังพยายามเชื่อมต่อใหม่',
       loadingMore: 'กำลังโหลดเพิ่มเติม...', 
       imageSendFailed: 'ส่งรูปภาพไม่สำเร็จ', 
+      imageLoadFailed: 'โหลดรูปภาพไม่สำเร็จ แตะเพื่อลองใหม่',
       compressingImage: 'กำลังบีบอัดรูปภาพ',
       uploadingImage: 'กำลังอัปโหลดรูปภาพ', 
       serviceTemporaryError: 'การเชื่อมต่อแชทออนไลน์ล้มเหลว กรุณารีเฟรชหน้าเว็บและลองเชื่อมต่อใหม่อีกครั้ง', 
@@ -208,6 +275,8 @@
       '.efx-chat-message.agent{align-self:flex-start;background:#fff;color:#333;border:1px solid #ddd;border-bottom-left-radius:2px}'+
       '.efx-chat-message.welcome{align-self:center;max-width:100%;text-align:center;background:#fffbe6;color:#8a6d3b;border:1px dashed #f0d58c}'+
       '.efx-chat-image{max-width:100%;border-radius:4px;cursor:zoom-in;display:block}'+
+      '.efx-chat-image:not([data-efx-state="ready"]){display:none}'+
+      '.efx-chat-image-note{cursor:pointer;color:#c0392b;font-size:12px;line-height:1.4;text-decoration:underline}'+
       '.efx-chat-input-wrap{padding:10px;border-top:1px solid #eee;display:flex;align-items:center;gap:8px}'+
       '.efx-chat-upload{cursor:pointer;display:flex;align-items:center;justify-content:center;padding:4px}'+
       '.efx-chat-upload svg{width:24px;height:24px;fill:#999}'+
@@ -234,7 +303,7 @@
   function loadScript(src) {
     return new Promise(function (resolve, reject) {
       var s = document.createElement('script')
-      s.src = src
+      s.src = trustedScriptUrl(src)
       s.async = true
       s.onload = function () { resolve() }
       s.onerror = reject
@@ -263,7 +332,7 @@
 
     return new Promise(function (resolve) {
       var configScript = document.createElement('script')
-      configScript.src = assetUrl('/embed-settings.js')
+      configScript.src = trustedScriptUrl(assetUrl('/embed-settings.js'))
       configScript.async = true
 
       configScript.onload = function () {
@@ -280,19 +349,40 @@
     })
   }
 
-  function escapeHtml(input) {
-    return String(input || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;')
+  function safeHttpUrl(raw) {
+    try {
+      var url = new URL(raw)
+      return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : ''
+    } catch (err) {
+      return ''
+    }
   }
 
-  function linkify(input) {
-    var safe = escapeHtml(input)
-    var withLinks = safe.replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer" style="color:#1890ff;text-decoration:underline;">$1</a>')
-    return withLinks.replace(/\r\n|\r|\n/g, '<br />')
+  // Message text is rendered with text nodes only (no HTML parsing). Newlines are kept as-is: the message bubble
+  // uses white-space: pre-wrap. Only http(s) URLs become links.
+  function appendLinkedText(container, input) {
+    var value = String(input || '').replace(/\r\n|\r/g, '\n')
+    var pattern = /https?:\/\/[^\s]+/g
+    var last = 0
+    var match
+    while ((match = pattern.exec(value)) !== null) {
+      if (match.index > last) container.appendChild(document.createTextNode(value.slice(last, match.index)))
+      var href = safeHttpUrl(match[0])
+      if (href) {
+        var link = document.createElement('a')
+        link.href = href
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+        link.style.color = '#1890ff'
+        link.style.textDecoration = 'underline'
+        link.textContent = match[0]
+        container.appendChild(link)
+      } else {
+        container.appendChild(document.createTextNode(match[0]))
+      }
+      last = match.index + match[0].length
+    }
+    if (last < value.length) container.appendChild(document.createTextNode(value.slice(last)))
   }
 
   function initWidget(config) {
@@ -551,25 +641,13 @@
 
     var launcher = document.createElement('div')
     launcher.className = 'efx-chat-launcher'
-    launcher.innerHTML = '<div class="efx-chat-unread efx-chat-hidden">0</div><svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>'
+    setTemplate(launcher, 'launcher')
 
     var panel = document.createElement('div')
     panel.className = 'efx-chat-window efx-chat-hidden'
-    panel.innerHTML =
-      '<div class="efx-chat-header"><div class="efx-chat-header-main"><div class="efx-chat-header-top"><h3>' + text(lang, 'onlineSupport') + '</h3><button class="efx-chat-close" type="button">&times;</button></div><label class="efx-chat-persist-row"><input class="efx-chat-persist-checkbox" type="checkbox" /><span>' + text(lang, 'persistSessionHint') + '</span></label></div></div>' +
-      '<div class="efx-chat-messages"></div>' +
-      '<div class="efx-chat-conn-tip efx-chat-hidden"></div>' +
-      '<div class="efx-chat-input-wrap">' +
-      '  <label class="efx-chat-upload">' +
-      '    <input type="file" accept="image/*" style="display:none" />' +
-      '    <svg viewBox="0 0 24 24"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>' +
-      '  </label>' +
-      '  <form class="efx-chat-input-form">' +
-      '    <input class="efx-chat-input" type="text" maxlength="4000" placeholder="' + text(lang, 'inputPlaceholder') + '" />' +
-      '    <button class="efx-chat-send" type="submit" aria-label="Send"></button>' +
-      '  </form>' +
-      '</div>' +
-      '<div class="efx-chat-upload-progress efx-chat-hidden"><div class="efx-chat-upload-progress-text"></div><div class="efx-chat-upload-progress-bar"><span class="efx-chat-upload-progress-fill"></span></div></div>'
+    setTemplate(panel, 'panel')
+    panel.querySelector('.efx-chat-header h3').textContent = text(lang, 'onlineSupport')
+    panel.querySelector('.efx-chat-persist-text').textContent = text(lang, 'persistSessionHint')
 
     root.appendChild(panel)
     root.appendChild(launcher)
@@ -682,11 +760,70 @@
       return token ? { 'x-visitor-token': token } : {}
     }
 
-    function withVisitorToken(url) {
-      var token = (state.visitorToken || '').trim()
-      if (!token) return url
-      var sep = url.indexOf('?') >= 0 ? '&' : '?'
-      return url + sep + 'vt=' + encodeURIComponent(token)
+    // Images are fetched with the visitor token in a request header (never in the URL, where it would end up in
+    // proxy / platform logs) and shown through object URLs. The URLs are released whenever the history is reset.
+    var imageObjectUrls = []
+    var imageEpoch = 0
+
+    function releaseImageBlobs() {
+      imageEpoch += 1
+      for (var i = 0; i < imageObjectUrls.length; i += 1) {
+        try { URL.revokeObjectURL(imageObjectUrls[i]) } catch (err) {}
+      }
+      imageObjectUrls = []
+    }
+
+    // Only our own upload path is accepted: /chatuploads/[YYYY/MM/]<file>
+    function safeUploadPath(imageUrl) {
+      var value = String(imageUrl || '')
+      return /^\/chatuploads\/(?:\d{4}\/\d{2}\/)?[A-Za-z0-9._-]{1,255}$/.test(value) && value.indexOf('..') < 0 ? value : ''
+    }
+
+    function fetchImageObjectUrl(path) {
+      return fetch(apiUrl + path, {
+        method: 'GET',
+        credentials: 'include',
+        headers: visitorHeaders()
+      })
+        .then(function (res) {
+          if (!res.ok) throw new Error('image failed ' + res.status)
+          return res.blob()
+        })
+        .then(function (blob) {
+          if (!blob || !/^image\//i.test(blob.type || '')) throw new Error('image invalid type')
+          return URL.createObjectURL(blob)
+        })
+    }
+
+    // `note` is the visible status line of an image message (shown only when loading failed): an <img> without a
+    // src renders nothing clickable, so the retry affordance cannot live on the image itself.
+    function loadMessageImage(img, note, path) {
+      var epoch = imageEpoch
+      img.removeAttribute('src')
+      img.setAttribute('data-efx-state', 'loading')
+      note.classList.add('efx-chat-hidden')
+
+      fetchImageObjectUrl(path)
+        .then(function (objectUrl) {
+          if (epoch !== imageEpoch) {
+            URL.revokeObjectURL(objectUrl)
+            return
+          }
+          imageObjectUrls.push(objectUrl)
+          img.setAttribute('data-efx-state', 'ready')
+          img.src = objectUrl
+        })
+        .catch(function (err) {
+          if (epoch !== imageEpoch) return
+          console.warn('[' + SCRIPT_NAME + '] image load failed:', err)
+          showImageError(img, note)
+        })
+    }
+
+    function showImageError(img, note) {
+      img.setAttribute('data-efx-state', 'error')
+      note.textContent = text(lang, 'imageLoadFailed')
+      note.classList.remove('efx-chat-hidden')
     }
 
     function updateUnread() {
@@ -1042,7 +1179,7 @@
       var closeBtn = document.createElement('button')
       closeBtn.type = 'button'
       closeBtn.className = 'efx-chat-preview-close'
-      closeBtn.innerHTML = '&times;'
+      closeBtn.textContent = '\u00d7'
 
       overlay.appendChild(previewImg)
       overlay.appendChild(closeBtn)
@@ -1251,9 +1388,9 @@
       }
 
       if (msg.type === 'image' && msg.imageUrl) {
+        var imagePath = safeUploadPath(msg.imageUrl)
         var img = document.createElement('img')
         img.className = 'efx-chat-image'
-        img.src = withVisitorToken(apiUrl + msg.imageUrl)
         img.alt = 'image'
         img.addEventListener('load', function () {
           if (state.open) {
@@ -1261,11 +1398,22 @@
           }
         })
         img.addEventListener('click', function () {
-          openImagePreview(withVisitorToken(apiUrl + msg.imageUrl))
+          if (img.getAttribute('data-efx-state') === 'ready' && img.src) openImagePreview(img.src)
         })
+        var imageNote = document.createElement('div')
+        imageNote.className = 'efx-chat-image-note efx-chat-hidden'
+        imageNote.addEventListener('click', function () {
+          if (imagePath && img.getAttribute('data-efx-state') === 'error') loadMessageImage(img, imageNote, imagePath)
+        })
+        if (imagePath) {
+          loadMessageImage(img, imageNote, imagePath)
+        } else {
+          showImageError(img, imageNote)
+        }
         item.appendChild(img)
+        item.appendChild(imageNote)
       } else {
-        item.innerHTML = linkify(msg.content || '')
+        appendLinkedText(item, msg.content || '')
       }
 
       if (prepend) {
@@ -1282,7 +1430,8 @@
           appendMessage(messages[i], true)
         }
       } else {
-        msgList.innerHTML = ''
+        releaseImageBlobs()
+        clearNode(msgList)
         state.messageIdSet = {}
         state.messages = []
         for (var j = 0; j < messages.length; j += 1) {
@@ -1794,8 +1943,8 @@
             return
           }
           
-          if (!data || !data.url) {
-            console.error('[' + SCRIPT_NAME + '] Upload response missing URL')
+          if (!data || !safeUploadPath(data.url)) {
+            console.error('[' + SCRIPT_NAME + '] Upload response missing or invalid URL')
             hideUploadProgress()
             state.uploadInProgress = false
             window.alert(text(lang, 'imageSendFailed'))

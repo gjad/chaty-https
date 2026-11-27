@@ -199,3 +199,6 @@ ADMIN_TOKEN=... node scripts/import-selfhost.mjs \
 - 生效位置:CORS 响应头(未授权来源拿不到 `Access-Control-Allow-Origin`,浏览器会拦截)、`POST /api/visitor-auth`、`POST /api/upload`(未授权来源 403)、`/ws` 升级(未授权 403)。Worker 自身域名(Agent 前端)始终放行。访客拿不到 token,就无法加入会话、发消息或读历史。
 - 原理与边界:`Origin` 由浏览器设置且页面脚本无法伪造,所以能阻止"复制 JS 到未授权网站"。它不能防住脱离浏览器、手工伪造 `Origin` 的脚本;这类滥用靠 Cloudflare Bot 防护 / WAF 速率规则 / Turnstile 兜底。
 - 验证:`scripts/origin-check.mjs`(本地,带 `--var "ALLOWED_ORIGINS:..."` 启动 `wrangler dev`);线上已验证 `chatboxy-embed.pages.dev` 来源被拒(CORS 拦截 + WebSocket 403),`csa.efxopen.com` 自身来源通过。
+
+
+##本文件是cfhost开发记录.

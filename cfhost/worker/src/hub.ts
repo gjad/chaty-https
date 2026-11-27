@@ -5,6 +5,7 @@ import { migrate } from './db/schema';
 import { Store } from './db/store';
 import type { KnowledgeRow } from './db/store';
 import { parseCookieHeader, verifySignedCookieValue } from './lib/cookies';
+import { agentCookiesAllowed } from './lib/origin';
 import { verifyAgentToken, verifyVisitorToken } from './lib/jwt';
 import { sendBark } from './lib/push';
 import { ROOM_ID_PATTERN, UPLOAD_KEY_PATTERN, parseDbTime, pickRandomVisitorName, sanitizePageUrl } from './lib/util';
@@ -276,6 +277,38 @@ export class ChatHub extends DurableObject<Env> {
     return this.store.counts();
   }
 
+  // ---- leave-a-message (offline fallback form, called from routes/leave-message.ts)
+
+  // Every submission becomes its own room holding one visitor message, so it appears in the agent app, triggers
+  // the new-visitor / unread / push notifications and can be closed with the usual "done" action.
+  submitLeaveMessage(p: { name: string; email: string; phone: string; message: string; page: string; ip: string }): { ok: true; roomId: string } | { ok: false } {
+    const visitorId = `board-${crypto.randomUUID()}`;
+    const visitorName = `留言-${p.name || '匿名'}`.slice(0, 80);
+    const lines = ['【留言板】', `姓名: ${p.name || '-'}`, `邮箱: ${p.email || '-'}`];
+    if (p.phone) lines.push(`电话: ${p.phone}`);
+    if (p.page) lines.push(`来源页面: ${p.page}`);
+    lines.push('----------', p.message || '(无内容)');
+    const content = lines.join('\n').slice(0, MAX_TEXT_CHARS);
+
+    let roomId: string;
+    try {
+      roomId = this.store.createRoomWithRetry({ visitorId, visitorName, currentPage: p.page });
+    } catch (err) {
+      console.error('Failed to create room for leave message:', err);
+      return { ok: false };
+    }
+
+    let saved = false;
+    this.persistAndBroadcast(
+      { roomId, senderType: 'visitor', senderId: visitorId, senderName: visitorName, m: { requestedRoomId: roomId, type: 'text', content, imageUrl: null, uploadRoomId: null, senderName: visitorName } },
+      (r) => {
+        saved = r.success === true;
+      },
+      { roomId, visitorId, visitorName, currentPage: p.page }
+    );
+    return saved ? { ok: true, roomId } : { ok: false };
+  }
+
   // ---- audit trail
 
   audit(entry: AuditEntry): void {
@@ -298,8 +331,12 @@ export class ChatHub extends DurableObject<Env> {
     const cookieVisitorId = await verifySignedCookieValue(cookies.visitorAuth, cookieSecret(this.env));
     if (cookieVisitorId && cookieVisitorId.length <= 100) ck.visitorId = cookieVisitorId;
     // Attachments are limited to 2 KB: oversized (necessarily invalid) credentials are simply not carried along.
-    if (cookies.agent_token && cookies.agent_token.length <= MAX_ATTACHED_COOKIE_CHARS) ck.agentToken = cookies.agent_token;
-    if (cookies.agent_session && cookies.agent_session.length <= 100) ck.agentSession = cookies.agent_session;
+    // Agent cookies are only recorded for same-origin (or Origin-less) upgrades; other origins must send the
+    // token explicitly in the agent-login frame.
+    if (agentCookiesAllowed(request.headers.get('origin'), this.env, new URL(request.url).origin)) {
+      if (cookies.agent_token && cookies.agent_token.length <= MAX_ATTACHED_COOKIE_CHARS) ck.agentToken = cookies.agent_token;
+      if (cookies.agent_session && cookies.agent_session.length <= 100) ck.agentSession = cookies.agent_session;
+    }
 
     const pair = new WebSocketPair();
     const client = pair[0];

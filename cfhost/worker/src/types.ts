@@ -13,6 +13,8 @@ export interface Env {
   BARK_URLS?: string;
   // Enables /api/admin/* (agent creation, bulk import from the self-hosted database). Leave unset to disable.
   ADMIN_TOKEN?: string;
+  // Shared secret of the website's Pages Function that forwards leave-a-message forms (/api/leave-message). Unset = disabled.
+  LEAVE_MESSAGE_TOKEN?: string;
   // Cloudflare Turnstile secret for the agent login page. Unset = server-side check skipped.
   TURNSTILE_SECRET?: string;
 

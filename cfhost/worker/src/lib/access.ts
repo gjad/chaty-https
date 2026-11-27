@@ -27,6 +27,29 @@ export async function rateLimit(
   }
 }
 
+// Returned by rateLimitStrict when the limiter itself is unavailable.
+export const RATE_LIMITER_DOWN = -1;
+
+// Fail-closed variant for endpoints that touch stored user content (image reads / uploads): when the RateLimiter
+// object fails the request is refused instead of being let through. Returns null when allowed, the Retry-After
+// seconds when limited, or RATE_LIMITER_DOWN when the limiter could not be reached.
+export async function rateLimitStrict(
+  env: Env,
+  bucket: string,
+  key: string,
+  limit: number,
+  windowMs: number
+): Promise<number | null> {
+  try {
+    const stub = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`${bucket}:${key}`));
+    const result = await stub.hit(limit, windowMs);
+    return result.allowed ? null : result.retryAfterSec;
+  } catch (err) {
+    console.error('rateLimitStrict failed (refusing request):', err instanceof Error ? err.message : err);
+    return RATE_LIMITER_DOWN;
+  }
+}
+
 // Read-only check: returns the Retry-After seconds when `limit` hits were already recorded in the window.
 export async function rateBlocked(
   env: Env,

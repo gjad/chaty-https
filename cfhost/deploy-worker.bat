@@ -11,20 +11,18 @@ call node "%ROOT%scripts\bump-version.mjs" %1 || exit /b 1
 
 cd /d "%ROOT%worker" || exit /b 1
 
-if not exist node_modules (
-  call npm install || exit /b 1
-)
+call npm ci || exit /b 1
 
 call npm run typecheck || exit /b 1
-call npx wrangler deploy || exit /b 1
+REM --keep-vars: keep variables added by hand in the dashboard (e.g. LEAVE_MESSAGE_TOKEN) instead of wiping them.
+REM echo y|: auto-answers wrangler's "override the remote configuration?" prompt (stdin is no longer a TTY).
+echo y| npx wrangler deploy --keep-vars || exit /b 1
 
 echo Worker deployed.
 
 cd /d "%ROOT%client-agent" || exit /b 1
 
-if not exist node_modules (
-  call npm install || exit /b 1
-)
+call npm ci || exit /b 1
 
 call npm run deploy || exit /b 1
 
@@ -32,9 +30,7 @@ echo client-agent deployed.
 
 cd /d "%ROOT%embed_widget" || exit /b 1
 
-if not exist node_modules (
-  call npm install || exit /b 1
-)
+call npm ci || exit /b 1
 
 call npm run build || exit /b 1
 call "%ROOT%client-agent\node_modules\.bin\wrangler.cmd" pages deploy dist --project-name chatboxy-embed --branch main --commit-dirty=true || exit /b 1

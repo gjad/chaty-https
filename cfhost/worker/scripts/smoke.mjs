@@ -123,8 +123,10 @@ const PNG = Uint8Array.from(
 );
 
 console.log('health');
+let appVersion;
 {
   const { body } = await json('/api/health');
+  appVersion = body?.version;
   check('health ok', body?.ok === true, body);
 }
 
@@ -193,7 +195,7 @@ const visitor = {};
 console.log('websocket: agent + visitor');
 const agent = new Client('agent');
 await agent.open();
-check('version-check on connect', (await agent.event('version-check'))?.d === '79');
+check('version-check on connect', (await agent.event('version-check'))?.d === appVersion);
 agent.ws.send('ping');
 check('ping -> pong (auto response)', !!(await agent.event('__pong__')));
 agent.send('agent-login', { token: agentToken, sessionId: agentSession });
@@ -280,8 +282,10 @@ console.log('uploads (R2)');
 
   const direct = await fetch(`${BASE}${up.body.url}`);
   check('file without auth -> 403', direct.status === 403);
-  const asVisitor = await fetch(`${BASE}${up.body.url}?vt=${encodeURIComponent(visitor.token)}`);
-  check('file with visitor token -> 200 image/png', asVisitor.status === 200 && asVisitor.headers.get('content-type') === 'image/png');
+  const asVisitor = await fetch(`${BASE}${up.body.url}`, { headers: { 'x-visitor-token': visitor.token } });
+  check('file with visitor token header -> 200 image/png', asVisitor.status === 200 && asVisitor.headers.get('content-type') === 'image/png');
+  const urlToken = await fetch(`${BASE}${up.body.url}?vt=${encodeURIComponent(visitor.token)}`);
+  check('URL token (?vt=) is not an authorization -> 403', urlToken.status === 403);
   const asAgent = await fetch(`${BASE}${up.body.url}`, { headers: { cookie: agentCookie } });
   check('file as agent -> 200', asAgent.status === 200);
 

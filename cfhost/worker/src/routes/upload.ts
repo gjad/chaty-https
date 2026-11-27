@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { resolveAgent, verifiedVisitorIds } from '../lib/auth';
 import type { AppEnv } from '../lib/auth';
-import { getHub, rateLimit } from '../lib/access';
+import { RATE_LIMITER_DOWN, getHub, rateLimitStrict } from '../lib/access';
 import { ROOM_ID_PATTERN, clientKey } from '../lib/util';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -28,6 +28,32 @@ export function sniffImage(bytes: Uint8Array): Detected | null {
 
 const upload = new Hono<AppEnv>();
 
+// Reads the request body with a hard cap on the bytes actually received (Content-Length is only a claim).
+// Returns null as soon as the cap is exceeded.
+async function readBodyCapped(req: Request, maxBytes: number): Promise<Uint8Array | null> {
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 upload.post('/', async (c) => {
   // 1) identity first (so anonymous traffic cannot burn the quota of real users): live agent session, otherwise
   //    visitor cookie / token
@@ -41,21 +67,38 @@ upload.post('/', async (c) => {
   }
   if (!identity) return c.json({ error: 'Unauthorized upload request' }, 401);
 
-  // Per identity (visitors 20 / agents 60 per 15 minutes) and per address (shared offices stay usable).
-  const perIdentity = await rateLimit(c.env, 'upload', `${identity.type}:${identity.id}`, identity.type === 'agent' ? 60 : 20, 15 * 60 * 1000);
-  const perAddress = perIdentity === null ? await rateLimit(c.env, 'upload-ip', clientKey(c.req.raw), 100, 15 * 60 * 1000) : perIdentity;
-  if (perAddress !== null) {
-    c.header('Retry-After', String(perAddress));
-    return c.json({ error: '上传次数过多，请稍后再试' }, 429);
+  // Per identity (visitors 20 / agents 60 per 15 minutes) and per address (shared offices stay usable). Every
+  // attempt counts, successful or not, and the limiter fails closed: if it is unreachable the upload is refused.
+  const ip = clientKey(c.req.raw);
+  const limits: [string, string, number, number][] = [
+    ['upload', `${identity.type}:${identity.id}`, identity.type === 'agent' ? 60 : 20, 15 * 60 * 1000],
+    ['upload-ip', ip, 100, 15 * 60 * 1000],
+    ['upload-ip-attempts', ip, 150, 15 * 60 * 1000],
+    ['upload-ip-daily', ip, 200, 24 * 60 * 60 * 1000]
+  ];
+  for (const [bucket, key, limit, windowMs] of limits) {
+    const retry = await rateLimitStrict(c.env, bucket, key, limit, windowMs);
+    if (retry === RATE_LIMITER_DOWN) return c.json({ error: 'Service temporarily unavailable' }, 503);
+    if (retry !== null) {
+      c.header('Retry-After', String(retry));
+      return c.json({ error: '上传次数过多，请稍后再试' }, 429);
+    }
   }
   // 2) size guard before buffering the body
   const length = Number(c.req.header('content-length'));
   if (!Number.isFinite(length) || length <= 0) return c.json({ error: 'Content-Length required' }, 411);
   if (length > MAX_BODY_BYTES) return c.json({ error: 'File too large' }, 413);
 
+  const contentType = c.req.header('content-type') || '';
+  if (!/^multipart\/form-data/i.test(contentType)) return c.json({ error: 'Invalid form data' }, 400);
+
+  const raw = await readBodyCapped(c.req.raw, MAX_BODY_BYTES).catch(() => undefined);
+  if (raw === undefined) return c.json({ error: 'Invalid form data' }, 400);
+  if (raw === null) return c.json({ error: 'File too large' }, 413);
+
   let form: FormData;
   try {
-    form = await c.req.formData();
+    form = await new Response(raw, { headers: { 'content-type': contentType } }).formData();
   } catch {
     return c.json({ error: 'Invalid form data' }, 400);
   }
